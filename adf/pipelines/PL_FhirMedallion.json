@@ -1,0 +1,621 @@
+{
+  "name": "PL_FhirMedallion",
+  "properties": {
+    "parameters": {
+      "lastUpdatedSince": {
+        "type": "String",
+        "defaultValue": "2020-01-01T00:00:00Z"
+      },
+      "pageSize": {
+        "type": "Int",
+        "defaultValue": 100
+      }
+    },
+    "variables": {
+      "runId": {
+        "type": "String"
+      },
+      "extractDate": {
+        "type": "String"
+      }
+    },
+    "activities": [
+      {
+        "name": "Set_Run_Metadata",
+        "type": "SetVariable",
+        "dependsOn": [],
+        "userProperties": [],
+        "typeProperties": {
+          "variableName": "runId",
+          "value": {
+            "value": "@pipeline().RunId",
+            "type": "Expression"
+          }
+        }
+      },
+      {
+        "name": "Set_Extract_Date",
+        "type": "SetVariable",
+        "dependsOn": [
+          {
+            "activity": "Set_Run_Metadata",
+            "dependencyConditions": [
+              "Succeeded"
+            ]
+          }
+        ],
+        "userProperties": [],
+        "typeProperties": {
+          "variableName": "extractDate",
+          "value": {
+            "value": "@formatDateTime(utcNow(),'yyyy/MM/dd')",
+            "type": "Expression"
+          }
+        }
+      },
+      {
+        "name": "Copy_Patient",
+        "type": "Copy",
+        "dependsOn": [
+          {
+            "activity": "Set_Extract_Date",
+            "dependencyConditions": [
+              "Succeeded"
+            ]
+          }
+        ],
+        "policy": {
+          "timeout": "1.00:00:00",
+          "retry": 2,
+          "retryIntervalInSeconds": 30,
+          "secureOutput": false,
+          "secureInput": false
+        },
+        "userProperties": [],
+        "typeProperties": {
+          "source": {
+            "type": "RestSource",
+            "requestMethod": "GET",
+            "paginationRules": {
+              "AbsoluteUrl": "$.link[?(@.relation=='next')].url"
+            }
+          },
+          "sink": {
+            "type": "JsonSink",
+            "storeSettings": {
+              "type": "AzureBlobStorageWriteSettings"
+            },
+            "formatSettings": {
+              "type": "JsonWriteSettings",
+              "filePattern": "arrayOfObjects"
+            }
+          },
+          "enableStaging": false
+        },
+        "inputs": [
+          {
+            "referenceName": "ds_fhir_rest",
+            "type": "DatasetReference",
+            "parameters": {
+              "relativeUrl": {
+                "value": "@concat('Patient?_count=',string(pipeline().parameters.pageSize),'&_lastUpdated=ge',pipeline().parameters.lastUpdatedSince)",
+                "type": "Expression"
+              }
+            }
+          }
+        ],
+        "outputs": [
+          {
+            "referenceName": "ds_fhir_landing",
+            "type": "DatasetReference",
+            "parameters": {
+              "resource": "Patient",
+              "extractDate": {
+                "value": "@variables('extractDate')",
+                "type": "Expression"
+              },
+              "runId": {
+                "value": "@variables('runId')",
+                "type": "Expression"
+              },
+              "fileName": "bundle.json"
+            }
+          }
+        ]
+      },
+      {
+        "name": "Stage_Patient",
+        "type": "SqlServerStoredProcedure",
+        "dependsOn": [
+          {
+            "activity": "Copy_Patient",
+            "dependencyConditions": [
+              "Succeeded"
+            ]
+          }
+        ],
+        "policy": {
+          "timeout": "1.00:00:00",
+          "retry": 1,
+          "retryIntervalInSeconds": 30,
+          "secureOutput": false,
+          "secureInput": false
+        },
+        "userProperties": [],
+        "typeProperties": {
+          "storedProcedureName": "stg.usp_LoadLandingFile",
+          "storedProcedureParameters": {
+            "batch_id": {
+              "value": {
+                "value": "@variables('runId')",
+                "type": "Expression"
+              },
+              "type": "String"
+            },
+            "resource_name": {
+              "value": "Patient",
+              "type": "String"
+            },
+            "extraction_timestamp": {
+              "value": {
+                "value": "@utcNow()",
+                "type": "Expression"
+              },
+              "type": "String"
+            },
+            "api_url_or_params": {
+              "value": {
+                "value": "@concat('https://hapi.fhir.org/baseR4/Patient?_count=',string(pipeline().parameters.pageSize),'&_lastUpdated=ge',pipeline().parameters.lastUpdatedSince)",
+                "type": "Expression"
+              },
+              "type": "String"
+            },
+            "source_file": {
+              "value": {
+                "value": "@concat('Patient/',variables('extractDate'),'/',variables('runId'),'/bundle.json')",
+                "type": "Expression"
+              },
+              "type": "String"
+            }
+          }
+        },
+        "linkedServiceName": {
+          "referenceName": "ls_azure_sql",
+          "type": "LinkedServiceReference"
+        }
+      },
+      {
+        "name": "Copy_Encounter",
+        "type": "Copy",
+        "dependsOn": [
+          {
+            "activity": "Stage_Patient",
+            "dependencyConditions": [
+              "Succeeded"
+            ]
+          }
+        ],
+        "policy": {
+          "timeout": "1.00:00:00",
+          "retry": 2,
+          "retryIntervalInSeconds": 30,
+          "secureOutput": false,
+          "secureInput": false
+        },
+        "userProperties": [],
+        "typeProperties": {
+          "source": {
+            "type": "RestSource",
+            "requestMethod": "GET",
+            "paginationRules": {
+              "AbsoluteUrl": "$.link[?(@.relation=='next')].url"
+            }
+          },
+          "sink": {
+            "type": "JsonSink",
+            "storeSettings": {
+              "type": "AzureBlobStorageWriteSettings"
+            },
+            "formatSettings": {
+              "type": "JsonWriteSettings",
+              "filePattern": "arrayOfObjects"
+            }
+          },
+          "enableStaging": false
+        },
+        "inputs": [
+          {
+            "referenceName": "ds_fhir_rest",
+            "type": "DatasetReference",
+            "parameters": {
+              "relativeUrl": {
+                "value": "@concat('Encounter?_count=',string(pipeline().parameters.pageSize),'&_lastUpdated=ge',pipeline().parameters.lastUpdatedSince)",
+                "type": "Expression"
+              }
+            }
+          }
+        ],
+        "outputs": [
+          {
+            "referenceName": "ds_fhir_landing",
+            "type": "DatasetReference",
+            "parameters": {
+              "resource": "Encounter",
+              "extractDate": {
+                "value": "@variables('extractDate')",
+                "type": "Expression"
+              },
+              "runId": {
+                "value": "@variables('runId')",
+                "type": "Expression"
+              },
+              "fileName": "bundle.json"
+            }
+          }
+        ]
+      },
+      {
+        "name": "Stage_Encounter",
+        "type": "SqlServerStoredProcedure",
+        "dependsOn": [
+          {
+            "activity": "Copy_Encounter",
+            "dependencyConditions": [
+              "Succeeded"
+            ]
+          }
+        ],
+        "policy": {
+          "timeout": "1.00:00:00",
+          "retry": 1,
+          "retryIntervalInSeconds": 30,
+          "secureOutput": false,
+          "secureInput": false
+        },
+        "userProperties": [],
+        "typeProperties": {
+          "storedProcedureName": "stg.usp_LoadLandingFile",
+          "storedProcedureParameters": {
+            "batch_id": {
+              "value": {
+                "value": "@variables('runId')",
+                "type": "Expression"
+              },
+              "type": "String"
+            },
+            "resource_name": {
+              "value": "Encounter",
+              "type": "String"
+            },
+            "extraction_timestamp": {
+              "value": {
+                "value": "@utcNow()",
+                "type": "Expression"
+              },
+              "type": "String"
+            },
+            "api_url_or_params": {
+              "value": {
+                "value": "@concat('https://hapi.fhir.org/baseR4/Encounter?_count=',string(pipeline().parameters.pageSize),'&_lastUpdated=ge',pipeline().parameters.lastUpdatedSince)",
+                "type": "Expression"
+              },
+              "type": "String"
+            },
+            "source_file": {
+              "value": {
+                "value": "@concat('Encounter/',variables('extractDate'),'/',variables('runId'),'/bundle.json')",
+                "type": "Expression"
+              },
+              "type": "String"
+            }
+          }
+        },
+        "linkedServiceName": {
+          "referenceName": "ls_azure_sql",
+          "type": "LinkedServiceReference"
+        }
+      },
+      {
+        "name": "Copy_Observation",
+        "type": "Copy",
+        "dependsOn": [
+          {
+            "activity": "Stage_Encounter",
+            "dependencyConditions": [
+              "Succeeded"
+            ]
+          }
+        ],
+        "policy": {
+          "timeout": "1.00:00:00",
+          "retry": 2,
+          "retryIntervalInSeconds": 30,
+          "secureOutput": false,
+          "secureInput": false
+        },
+        "userProperties": [],
+        "typeProperties": {
+          "source": {
+            "type": "RestSource",
+            "requestMethod": "GET",
+            "paginationRules": {
+              "AbsoluteUrl": "$.link[?(@.relation=='next')].url"
+            }
+          },
+          "sink": {
+            "type": "JsonSink",
+            "storeSettings": {
+              "type": "AzureBlobStorageWriteSettings"
+            },
+            "formatSettings": {
+              "type": "JsonWriteSettings",
+              "filePattern": "arrayOfObjects"
+            }
+          },
+          "enableStaging": false
+        },
+        "inputs": [
+          {
+            "referenceName": "ds_fhir_rest",
+            "type": "DatasetReference",
+            "parameters": {
+              "relativeUrl": {
+                "value": "@concat('Observation?_count=',string(pipeline().parameters.pageSize),'&_lastUpdated=ge',pipeline().parameters.lastUpdatedSince)",
+                "type": "Expression"
+              }
+            }
+          }
+        ],
+        "outputs": [
+          {
+            "referenceName": "ds_fhir_landing",
+            "type": "DatasetReference",
+            "parameters": {
+              "resource": "Observation",
+              "extractDate": {
+                "value": "@variables('extractDate')",
+                "type": "Expression"
+              },
+              "runId": {
+                "value": "@variables('runId')",
+                "type": "Expression"
+              },
+              "fileName": "bundle.json"
+            }
+          }
+        ]
+      },
+      {
+        "name": "Stage_Observation",
+        "type": "SqlServerStoredProcedure",
+        "dependsOn": [
+          {
+            "activity": "Copy_Observation",
+            "dependencyConditions": [
+              "Succeeded"
+            ]
+          }
+        ],
+        "policy": {
+          "timeout": "1.00:00:00",
+          "retry": 1,
+          "retryIntervalInSeconds": 30,
+          "secureOutput": false,
+          "secureInput": false
+        },
+        "userProperties": [],
+        "typeProperties": {
+          "storedProcedureName": "stg.usp_LoadLandingFile",
+          "storedProcedureParameters": {
+            "batch_id": {
+              "value": {
+                "value": "@variables('runId')",
+                "type": "Expression"
+              },
+              "type": "String"
+            },
+            "resource_name": {
+              "value": "Observation",
+              "type": "String"
+            },
+            "extraction_timestamp": {
+              "value": {
+                "value": "@utcNow()",
+                "type": "Expression"
+              },
+              "type": "String"
+            },
+            "api_url_or_params": {
+              "value": {
+                "value": "@concat('https://hapi.fhir.org/baseR4/Observation?_count=',string(pipeline().parameters.pageSize),'&_lastUpdated=ge',pipeline().parameters.lastUpdatedSince)",
+                "type": "Expression"
+              },
+              "type": "String"
+            },
+            "source_file": {
+              "value": {
+                "value": "@concat('Observation/',variables('extractDate'),'/',variables('runId'),'/bundle.json')",
+                "type": "Expression"
+              },
+              "type": "String"
+            }
+          }
+        },
+        "linkedServiceName": {
+          "referenceName": "ls_azure_sql",
+          "type": "LinkedServiceReference"
+        }
+      },
+      {
+        "name": "Copy_Condition",
+        "type": "Copy",
+        "dependsOn": [
+          {
+            "activity": "Stage_Observation",
+            "dependencyConditions": [
+              "Succeeded"
+            ]
+          }
+        ],
+        "policy": {
+          "timeout": "1.00:00:00",
+          "retry": 2,
+          "retryIntervalInSeconds": 30,
+          "secureOutput": false,
+          "secureInput": false
+        },
+        "userProperties": [],
+        "typeProperties": {
+          "source": {
+            "type": "RestSource",
+            "requestMethod": "GET",
+            "paginationRules": {
+              "AbsoluteUrl": "$.link[?(@.relation=='next')].url"
+            }
+          },
+          "sink": {
+            "type": "JsonSink",
+            "storeSettings": {
+              "type": "AzureBlobStorageWriteSettings"
+            },
+            "formatSettings": {
+              "type": "JsonWriteSettings",
+              "filePattern": "arrayOfObjects"
+            }
+          },
+          "enableStaging": false
+        },
+        "inputs": [
+          {
+            "referenceName": "ds_fhir_rest",
+            "type": "DatasetReference",
+            "parameters": {
+              "relativeUrl": {
+                "value": "@concat('Condition?_count=',string(pipeline().parameters.pageSize),'&_lastUpdated=ge',pipeline().parameters.lastUpdatedSince)",
+                "type": "Expression"
+              }
+            }
+          }
+        ],
+        "outputs": [
+          {
+            "referenceName": "ds_fhir_landing",
+            "type": "DatasetReference",
+            "parameters": {
+              "resource": "Condition",
+              "extractDate": {
+                "value": "@variables('extractDate')",
+                "type": "Expression"
+              },
+              "runId": {
+                "value": "@variables('runId')",
+                "type": "Expression"
+              },
+              "fileName": "bundle.json"
+            }
+          }
+        ]
+      },
+      {
+        "name": "Stage_Condition",
+        "type": "SqlServerStoredProcedure",
+        "dependsOn": [
+          {
+            "activity": "Copy_Condition",
+            "dependencyConditions": [
+              "Succeeded"
+            ]
+          }
+        ],
+        "policy": {
+          "timeout": "1.00:00:00",
+          "retry": 1,
+          "retryIntervalInSeconds": 30,
+          "secureOutput": false,
+          "secureInput": false
+        },
+        "userProperties": [],
+        "typeProperties": {
+          "storedProcedureName": "stg.usp_LoadLandingFile",
+          "storedProcedureParameters": {
+            "batch_id": {
+              "value": {
+                "value": "@variables('runId')",
+                "type": "Expression"
+              },
+              "type": "String"
+            },
+            "resource_name": {
+              "value": "Condition",
+              "type": "String"
+            },
+            "extraction_timestamp": {
+              "value": {
+                "value": "@utcNow()",
+                "type": "Expression"
+              },
+              "type": "String"
+            },
+            "api_url_or_params": {
+              "value": {
+                "value": "@concat('https://hapi.fhir.org/baseR4/Condition?_count=',string(pipeline().parameters.pageSize),'&_lastUpdated=ge',pipeline().parameters.lastUpdatedSince)",
+                "type": "Expression"
+              },
+              "type": "String"
+            },
+            "source_file": {
+              "value": {
+                "value": "@concat('Condition/',variables('extractDate'),'/',variables('runId'),'/bundle.json')",
+                "type": "Expression"
+              },
+              "type": "String"
+            }
+          }
+        },
+        "linkedServiceName": {
+          "referenceName": "ls_azure_sql",
+          "type": "LinkedServiceReference"
+        }
+      },
+      {
+        "name": "Process_Run",
+        "type": "SqlServerStoredProcedure",
+        "dependsOn": [
+          {
+            "activity": "Stage_Condition",
+            "dependencyConditions": [
+              "Succeeded"
+            ]
+          }
+        ],
+        "policy": {
+          "timeout": "1.00:00:00",
+          "retry": 1,
+          "retryIntervalInSeconds": 30,
+          "secureOutput": false,
+          "secureInput": false
+        },
+        "userProperties": [],
+        "typeProperties": {
+          "storedProcedureName": "stg.usp_ProcessRun",
+          "storedProcedureParameters": {
+            "batch_id": {
+              "value": {
+                "value": "@variables('runId')",
+                "type": "Expression"
+              },
+              "type": "String"
+            }
+          }
+        },
+        "linkedServiceName": {
+          "referenceName": "ls_azure_sql",
+          "type": "LinkedServiceReference"
+        }
+      }
+    ],
+    "annotations": [
+      "FHIR assessment"
+    ]
+  }
+}
