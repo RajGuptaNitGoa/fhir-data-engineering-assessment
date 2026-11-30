@@ -1,0 +1,21 @@
+{
+  "name": "ds_fhir_rest",
+  "properties": {
+    "parameters": {
+      "relativeUrl": {
+        "type": "String"
+      }
+    },
+    "linkedServiceName": {
+      "referenceName": "ls_fhir_rest",
+      "type": "LinkedServiceReference"
+    },
+    "type": "RestResource",
+    "typeProperties": {
+      "relativeUrl": {
+        "value": "@dataset().relativeUrl",
+        "type": "Expression"
+      }
+    }
+  }
+}

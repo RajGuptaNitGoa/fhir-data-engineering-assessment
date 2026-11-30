@@ -1,0 +1,43 @@
+{
+  "name": "ds_fhir_landing",
+  "properties": {
+    "parameters": {
+      "resource": {
+        "type": "String"
+      },
+      "extractDate": {
+        "type": "String"
+      },
+      "runId": {
+        "type": "String"
+      },
+      "fileName": {
+        "type": "String"
+      }
+    },
+    "linkedServiceName": {
+      "referenceName": "ls_blob",
+      "type": "LinkedServiceReference"
+    },
+    "type": "Json",
+    "typeProperties": {
+      "location": {
+        "type": "AzureBlobStorageLocation",
+        "container": "raw",
+        "folderPath": {
+          "value": "@concat(dataset().resource,'/',dataset().extractDate,'/',dataset().runId)",
+          "type": "Expression"
+        },
+        "fileName": {
+          "value": "@dataset().fileName",
+          "type": "Expression"
+        }
+      },
+      "format": {
+        "type": "JsonFormat",
+        "filePattern": "arrayOfObjects"
+      }
+    },
+    "schema": []
+  }
+}
